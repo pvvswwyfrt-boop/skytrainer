@@ -7768,7 +7768,7 @@ function stepSim(dt) {
         } else { st.ezI = 0; st.ezOn = false; }
       }
       st.elev = pitchIn;
-      let Cm = a.CM0 * tk + (st.payload - 1) * -0.06 + FLAP(a.FCM) + (a.CMA * tk + 0.25 * (1 - tk)) * alpha + a.CMDE * pitchIn * tk * ag + a.CMQ * (0.12 + 0.88 * tk) * q * a.c / (2 * Vd) - nSt * 0.08;
+      let Cm = a.CM0 * tk + (st.payload - 1) * -0.06 + FLAP(a.FCM) + (a.CMA * tk + 0.25 * (1 - tk)) * alpha + a.CMDE * pitchIn * tk * ag + a.CMQ * (0.35 + 0.65 * tk) * q * a.c / (2 * Vd) - nSt * 0.08;
       const Cl = a.CLB * beta * wk + a.CLDA * rollIn * wk * ag + a.CLP * (0.15 + 0.85 * wk) * p * a.b / (2 * Vd) + a.CLR * yR * a.b / (2 * Vd) + (stall ? (hash2(Math.floor(performance.now() / 300), 1) - 0.5) * 0.02 : 0)
         + (lw - rw) * 0.5 * CLfull * 0.25   // one wing gone: the other one rolls you over
         + (bentR - bentL) * 0.012;           // a bent wing pulls you toward it
@@ -7776,7 +7776,7 @@ function stepSim(dt) {
       // stalled wing sections: roll damping turns into roll *driving* (autorotation) and their drag yaws the nose
       const sk = a.spinK || (a.piston ? 0.7 : 1), ClSpin = dCl * sk, CnSpin = dCn * sk;
       st.buffet = nSt > 0.05 && st.airborne ? clamp(nSt * 0.5, 0, 0.35) * clamp(V / 40, 0, 1) : 0;   // buffet (no camera shake: hard turns stay steady on screen)
-      const Cn = (a.CNB * tk - 0.03 * (1 - tk)) * beta + a.CNDR * yawIn * tk * ag + a.CNR * (0.2 + 0.8 * tk) * yR * a.b / (2 * Vd) + a.CNDA * rollIn + (rw - lw) * 0.02;
+      const Cn = (a.CNB * tk - 0.03 * (1 - tk)) * beta + a.CNDR * yawIn * tk * ag + a.CNR * (0.4 + 0.6 * tk) * yR * a.b / (2 * Vd) + a.CNDA * rollIn + (rw - lw) * 0.02;
       Mb = V3.add(Mb, [qbar * a.S * a.b * (Cl + ClSpin), -qbar * a.S * a.b * (Cn + CnSpin), qbar * a.S * a.c * Cm]);
       if (a.b2 && st.engine) Mb = V3.add(Mb, [0, -yawIn * Math.max(0, T) * 0.6, 0]);   // B-2: the flight computer also yaws it with differential thrust across the four engines
       if (a.tvc) {   // vectoring nozzles: ±tvcDeg of pitch; the deflected jet also pushes the tail down a little and costs some axial thrust
@@ -8078,6 +8078,12 @@ function stepSim(dt) {
   const wq = [st.w[0], st.w[1], st.w[2], 0];
   const dq = Q.mul(st.q, wq);
   st.q = Q.norm([st.q[0] + dq[0] * 0.5 * dt, st.q[1] + dq[1] * 0.5 * dt, st.q[2] + dq[2] * 0.5 * dt, st.q[3] + dq[3] * 0.5 * dt]);
+  // numerical safety net: a wrecked airframe may tumble hard, but never faster than a real one can, and a non-finite state is rolled back instead of poisoning the sim
+  { const wl = V3.len(st.w), wMax = a.kind === 'heli' ? 20 : 9; if (wl > wMax) st.w = V3.mul(st.w, wMax / wl);
+    const vl = V3.len(st.vel); if (vl > 1500) st.vel = V3.mul(st.vel, 1500 / vl);
+    if (![st.pos[0], st.pos[1], st.pos[2], st.vel[0], st.vel[1], st.vel[2], st.w[0], st.w[1], st.w[2], st.q[0], st.q[1], st.q[2], st.q[3]].every(Number.isFinite)) {
+      const ok = st._ok; if (ok) { st.pos = ok.pos.slice(); st.vel = V3.mul(ok.vel, 0.5); st.q = ok.q.slice(); st.w = [0, 0, 0]; } }
+    else st._ok = { pos: st.pos.slice(), vel: st.vel.slice(), q: st.q.slice() }; }
   st.prop += (a.kind === 'heli' ? 30 * st.rpm : 8 + st.rpm * 45) * dt;
   if (a.airliner) st.fanA = ((st.fanA || 0) + st.rpm * 38 * dt) % (Math.PI * 2 * 1000);
   if (a.canopy) { // sliding canopy: open only when slow on the ground; slams shut by itself above taxi speed
@@ -13620,8 +13626,8 @@ function updateHUD(dt) {
   if (c.park && c.thr > 0.3 && st.contacts.some(Boolean)) w.push('PARKING BRAKE');
   $('warn').textContent = w.join(' · ');
   const n = nearestAirport(st.pos[0], st.pos[2]);
-  const brg = (Math.round(Math.atan2(n.ap.x - st.pos[0], -(n.ap.z - st.pos[2])) / D2R) + 360) % 360;
-  $('status').innerHTML = `${n.ap.code} ${(n.d / 1000).toFixed(1)} km · ${String(brg).padStart(3, '0')}°<br>AGL ${Math.max(0, Math.round(agl * FT))} ft · ${st.g.toFixed(1)} G${st.acd.stovl && (st.conv > 0 || SIM.ctl.set) ? stovlStatus(st) : ''}${(st.brakeT || 0) > 120 ? ` · <span style="color:${st.brakeT > 420 ? '#ff8a6a' : '#ffd27a'}">BRK ${Math.round(st.brakeT + 20)}°C</span>` : ''}` +
+  const nap = n.ap || { x: 0, z: 0 }, brg = (Math.round(Math.atan2(nap.x - st.pos[0], -(nap.z - st.pos[2])) / D2R) + 360) % 360;
+  $('status').innerHTML = `${(n.ap || { code: "---" }).code} ${(n.d / 1000).toFixed(1)} km · ${String(brg).padStart(3, '0')}°<br>AGL ${Math.max(0, Math.round(agl * FT))} ft · ${st.g.toFixed(1)} G${st.acd.stovl && (st.conv > 0 || SIM.ctl.set) ? stovlStatus(st) : ''}${(st.brakeT || 0) > 120 ? ` · <span style="color:${st.brakeT > 420 ? '#ff8a6a' : '#ffd27a'}">BRK ${Math.round(st.brakeT + 20)}°C</span>` : ''}` +
     (a.piston ? `<br>CHT ${Math.round(st.cht)}°C · MIX ${SIM.opt.assist ? 'AUTO' : Math.round(c.mix * 100) + '%'}${st.carbIce > 0.15 ? ' · ICE ' + Math.round(st.carbIce * 100) + '%' : ''}` : '') + (a.kind === 'heli' ? `<br>ROTOR ${Math.round(st.rpm * 100)}%${a.twin ? (st.oei ? ' · ENG 1 OUT' : ' · ENG 1+2') : ''}` : '') + (a.hyper ? `<br>${st.mach > 3 && c.thr > 0.05 ? 'SCRAMJET' : 'TURBINE'} · SKIN ${Math.round(st.skinT)}°C` : '') + (a.f22 ? `<br>${st.ab > 0.01 ? 'AFTERBURNER ' + Math.round(st.ab * 100) + '%' : st.engine ? ((st.mach || 0) >= 1 ? 'SUPERCRUISE' : 'MIL POWER') : 'ENGINES OFF'} · ${Math.round(st.g * 10) / 10} G · AOA ${Math.round((st.alpha || 0) / D2R)}°` : '') + (a.b2 ? `<br>MACH ${(st.mach || 0).toFixed(2)} · ${Math.round(st.g * 10) / 10} G · BAYS ${(st.bayK || 0) > 0.95 ? 'OPEN' : (st.bayK || 0) > 0.02 ? 'MOVING' : 'CLOSED'} · ${(st.bayK || 0) > 0.3 ? 'RADAR VISIBLE' : 'STEALTH'}` : '') + (a.sr71 ? `<br>KEAS ${Math.round(Math.sqrt(2 * (st.qbar || 0) / 1.225) * KT)} · ${st.ab > 0.01 ? 'AFTERBURNER ' + Math.round(st.ab * 100) + '%' : st.engine ? 'MIL POWER' : 'ENGINES OFF'}<br>CIT ${Math.round(st.cit || 15)}°C · SKIN ${Math.round(st.skinT)}°C · SPIKES ${Math.round(clamp(((st.mach || 0) - 1.6) / 1.6, 0, 1) * 26)} in` : '') + (st.damage.length ? `<br><span style="color:#ff8a7a">⚠ ${st.damage.join(' · ')}</span>` : '') + (st.engine && st.rpm < 0.25 && st.starting > 0 ? '<br>ENGINE STARTING…' : '') + (SIM.opt.wind !== 'calm' ? `<br>WIND ${String(SIM.opt.windFrom).padStart(3, '0')}° ${Math.round(Math.hypot(SIM.wind[0], SIM.wind[2]) * KT)} kt <span style="display:inline-block;transform:rotate(${(SIM.opt.windFrom - hd + 180)}deg)">↑</span>` : '');
   if (a.ah64) $('status').innerHTML += `<br><span style="color:#8dffa8">30MM ${CFG.unlimitedWpn ? '∞' : st.ammo} · HF ${st.stores ? st.stores.m.filter(Boolean).length : 0} · RKT ${CFG.unlimitedWpn ? '∞' : st.rockets || 0}</span>`;
   if (AI.hostileOn && MILITARY(a.key)) $('status').innerHTML += `<br><span style="color:#ffb39f">WAVE ${AI.wave || 1} · ${AI.kills || 0} KILL${AI.kills === 1 ? '' : 'S'}${cvShip() ? ' · ' + cvShip().wing + ' ON DECK' : ''}</span>`;
@@ -14281,8 +14287,8 @@ function screensPaint(st) {
     g.restore();
     g.strokeStyle = '#ffd34d'; g.lineWidth = 3; g.beginPath(); g.moveTo(ox + 128, 128); g.lineTo(ox + 120, 152); g.lineTo(ox + 136, 152); g.closePath(); g.stroke();
     g.fillStyle = 'rgba(5,8,12,0.8)'; g.fillRect(ox + 6, 6, 244, 26);
-    const n = nearestAirport(st.pos[0], st.pos[2]), brg = (Math.atan2(n.ap.x - st.pos[0], -(n.ap.z - st.pos[2])) / D2R + 360) % 360;
-    txt(`${n.ap.code}  ${(n.d / 1852).toFixed(1)} NM  ${String(Math.round(brg)).padStart(3, '0')}°`, ox + 128, 25, '#ff9de6', 15);
+    const n = nearestAirport(st.pos[0], st.pos[2]), nap = n.ap || { x: 0, z: 0 }, brg = (Math.atan2(nap.x - st.pos[0], -(nap.z - st.pos[2])) / D2R + 360) % 360;
+    txt(`${(n.ap || { code: "---" }).code}  ${(n.d / 1852).toFixed(1)} NM  ${String(Math.round(brg)).padStart(3, '0')}°`, ox + 128, 25, '#ff9de6', 15);
     txt('HDG ' + String(Math.round(hdg)).padStart(3, '0'), ox + 128, 244, '#fff', 13); }
   // page 2: engines / systems
   { const ox = 512;
